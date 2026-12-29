@@ -1,15 +1,15 @@
 {
   "tiers": {
-    "default": "claudeAgent/claude-opus-5-5 effort=xhigh",
-    "fast": "claudeAgent/claude-opus-5-5 effort=high",
+    "default": "claudeAgent/opus effort=xhigh",
+    "fast": "claudeAgent/opus effort=high",
     "panel": [
-      "claudeAgent/claude-fable-5-2 effort=high",
-      "claudeAgent/claude-opus-5-5 effort=high",
-      "antigravity/gemini-4-neon thought_level=xhigh"
+      "claudeAgent/fable effort=high",
+      "claudeAgent/opus effort=high",
+      "antigravity/gemini thought_level=xhigh"
     ],
     "judges": [
-      "claudeAgent/claude-opus-5-5 effort=high",
-      "antigravity/gemini-4-neon thought_level=xhigh"
+      "claudeAgent/opus effort=high",
+      "antigravity/gemini thought_level=xhigh"
     ]
   },
   "roles": [

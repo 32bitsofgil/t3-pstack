@@ -158,8 +158,13 @@ describe("applySubstitutions", () => {
     ],
     [
       "skills/poteto-mode/SKILL.md",
+      "**Fable 5.2 is an exception.** It runs outside a panel only when the user named it for this task or two Opus 5.5 xhigh runs of the same brief failed its check.",
+      "**Claude Fable is an exception.** It runs outside a panel only when the user named it for this task or two Claude Opus xhigh runs of the same brief failed its check.",
+    ],
+    [
+      "skills/poteto-mode/SKILL.md",
       "No role runs above xhigh. Opus 5.5 always runs its `-fast` slug. Verification always runs on the `swarm workers` model, `claude-opus-5-5-high-fast` by default.",
-      "No role runs above xhigh. Opus 5.5 runs at standard speed, so leave out `fastMode`, which on T3 is a priced fast mode. Verification always runs on the `swarm workers` entry (default in the **swarm** skill's Models section).",
+      "No role runs above xhigh. Claude Opus runs at standard speed, so leave out `fastMode` (where offered), which on T3 is a priced fast mode. Verification always runs on the `swarm workers` entry (default in the **swarm** skill's Models section).",
     ],
     [
       "skills/poteto-mode/SKILL.md",
@@ -169,7 +174,7 @@ describe("applySubstitutions", () => {
     [
       "skills/poteto-mode/playbooks/eval.md",
       "An agent that only dispatches, polls, or packs results runs on `claude-opus-5-5-medium-fast`.",
-      "An agent that only dispatches, polls, or packs results runs on `claudeAgent/claude-opus-5-5 effort=medium`.",
+      "An agent that only dispatches, polls, or packs results runs on `claudeAgent/opus effort=medium`.",
     ],
     [
       "agents/poteto-agent.md",
@@ -194,7 +199,7 @@ describe("applySubstitutions", () => {
 
   // The T3 behavior the port adds on an upstream anchor: each must survive.
   test.each([
-    ["skills/poteto-mode/SKILL.md", "its checkout, its uncommitted changes, or a process it still runs.", ["**Dispatch on T3.**", "dispatch ledger", "`BLOCKED: independent review`", "`clientRequestId`", "you are a leaf", "`isolation: \"worktree\"`", "`Unable to resolve the parent checkout commit`", "after the worker.md pointer"]],
+    ["skills/poteto-mode/SKILL.md", "its checkout, its uncommitted changes, or a process it still runs.", ["**Dispatch on T3.**", "dispatch ledger", "`BLOCKED: independent review`", "`clientRequestId`", "you are a leaf", "`isolation: \"worktree\"`", "`Unable to resolve the parent checkout commit`", "after the worker.md pointer", "family alias", "`omittedModels`"]],
     ["skills/poteto-mode/SKILL.md", "- Starting any agent, whether a Task subagent or a Project worker → the first line of its kickoff is `Read <path>/worker.md before anything else.`", ["`delegate_task`", "${CODEX_HOME:-~/.codex}/plugins/", "${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/config/plugins/", "${KIRO_HOME:-~/.kiro}/t3-pstack/", "~/.local/share/t3-pstack/plugin/"]],
     ["skills/poteto-mode/worker.md", "- If you start an agent, the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of the folder that holds this file.", ["${CODEX_HOME:-~/.codex}/plugins/", "${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/config/plugins/", "${KIRO_HOME:-~/.kiro}/t3-pstack/", "~/.local/share/t3-pstack/plugin/", "you are a leaf", "Never call `watch_pull_request`"]],
     ["agents/poteto-agent.md", "With no path, before any other work, search `~/.cursor/plugins/` for a file whose path ends in `skills/poteto-mode/SKILL.md`. If more than one file matches, use the copy whose `.cursor-plugin/plugin.json` has the highest `version`.", ["`${CODEX_HOME:-~/.codex}/plugins/` on Codex", "`${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/config/plugins/t3-pstack/` on Antigravity", "`${KIRO_HOME:-~/.kiro}/t3-pstack/` on Kiro", "`~/.local/share/t3-pstack/plugin/` on Claude Code and OpenCode"]],

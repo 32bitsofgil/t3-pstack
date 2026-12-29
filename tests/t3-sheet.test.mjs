@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadModels } from "../tools/generate.mjs";
-import { checkSheet, family, parseEntry, parseSheet } from "../plugins/pstack/skills/setup-pstack/scripts/t3-sheet.mjs";
+import { checkSheet, family, parseEntry, parseSheet, resolveEntry, resolveSheet } from "../plugins/pstack/skills/setup-pstack/scripts/t3-sheet.mjs";
 import { t3Env } from "./session-hook-hosts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -67,6 +67,23 @@ describe("parseEntry", () => {
     expect(family("claude-opus-5-5")).toBe("claude");
   });
 
+  test("family aliases map to their canonical diversity family, with or without route prefixes", () => {
+    expect(family("opus")).toBe("claude");
+    expect(family("sonnet")).toBe("claude");
+    expect(family("haiku")).toBe("claude");
+    expect(family("fable")).toBe("claude-fable");
+    expect(family("gemini")).toBe("gemini");
+    expect(family("gpt")).toBe("gpt");
+    expect(family("grok")).toBe("grok");
+    expect(family("claude-opus")).toBe("claude");
+    expect(family("claude-fable")).toBe("claude-fable");
+    expect(family("claude-sonnet")).toBe("claude");
+    expect(family("claude-haiku")).toBe("claude");
+    expect(family("pi/openai-codex/gpt")).toBe("gpt");
+    expect(family("openrouter/anthropic/fable")).toBe("claude-fable");
+    expect(family("openrouter/anthropic/opus")).toBe("claude");
+  });
+
   test("rejects a bare alias, an @level, and a repeated option", () => {
     expect(() => parseEntry("opus")).toThrow("does not start with <providerInstanceId>/<modelId>");
     expect(() => parseEntry("claudeAgent/claude-opus-5-5 @high")).toThrow('"@high" is not <optionId>=<value>');
@@ -116,13 +133,13 @@ describe("checkSheet against a catalog", () => {
 
   test("a catalog that lists each option's values as a plain array, as orchestrator_capabilities returns, checks values", () => {
     // A copy of a live orchestrator_capabilities result, trimmed to four
-    // providers. It lists no Fable 5.2 and no antigravity instance, so only the
-    // tier defaults that name those fail; the Opus defaults pass.
+    // providers. Its claudeAgent lists claude-fable-5-1 (so the fable alias
+    // resolves there), and it has no antigravity instance, so only the tier
+    // defaults that name antigravity fail.
     const values = JSON.parse(readFileSync(join(root, "tests/fixtures/t3-catalog-values.json"), "utf8"));
     const problems = (lines) => check(lines.join("\n"), values);
     const missingDefault = (p) =>
-      p.includes('(no line, tier default): claudeAgent/claude-fable-5-2: "claudeAgent" does not list model "claude-fable-5-2"') ||
-      p.includes('(no line, tier default): antigravity/gemini-4-neon: no provider instance "antigravity" in this T3');
+      p.includes('(no line, tier default): antigravity/gemini: no provider instance "antigravity" in this T3');
     const valid = [
       "bug-fix: claudeAgent/claude-opus-5-5 effort=high fastMode=true",
       "feature, refactoring: codex/gpt-6.1-sol reasoningEffort=xhigh serviceTier=priority",
@@ -158,7 +175,7 @@ describe("checkSheet against a catalog", () => {
     const panelRoles = roles.filter((r) => Array.isArray(defaults[r.tier])).map((r) => r.role);
     expect(check("session hook: on", noGemini)).toEqual(
       panelRoles.map(
-        (role) => `${role} (no line, tier default): antigravity/gemini-4-neon: no provider instance "antigravity" in this T3`,
+        (role) => `${role} (no line, tier default): antigravity/gemini: no provider instance "antigravity" in this T3`,
       ),
     );
     const lines = panelRoles.map((role) => `${role}: claudeAgent/claude-opus-5-5, codex/gpt-6.1-sol`).join("\n");
@@ -295,6 +312,223 @@ describe("checkSheet against a catalog", () => {
   });
 });
 
+describe("family alias resolution", () => {
+  const providerWith = (providerInstanceId, models) => ({
+    providerInstanceId,
+    driverKind: providerInstanceId,
+    models,
+    canRunChildTask: true,
+    canRunCrossProviderChildTask: true,
+    constraints: [],
+  });
+
+  const makeCatalog = (providers) => ({
+    inheritedProviderInstanceId: "claudeAgent",
+    inheritedModel: "claude-opus-5-6",
+    providers,
+  });
+
+  test("resolves opus, fable, sonnet, gpt, and gemini to the newest numeric version even when older models are listed first", () => {
+    const effort = [{ id: "effort", values: ["low", "medium", "high", "xhigh"] }];
+    const reasoningEffort = [{ id: "reasoningEffort", values: ["low", "medium", "high", "xhigh"] }];
+    const thought = [{ id: "thought_level", values: ["low", "medium", "high", "xhigh"] }];
+    const cat = makeCatalog([
+      providerWith("claudeAgent", [
+        { id: "claude-opus-5-5", options: effort },
+        { id: "claude-opus-5-6", options: effort },
+        { id: "claude-opus-5", options: effort },
+        { id: "claude-fable-5-1", options: effort },
+        { id: "claude-fable-5-2", options: effort },
+        { id: "claude-sonnet-4-5", options: effort },
+        { id: "claude-sonnet-5-0", options: effort },
+      ]),
+      providerWith("codex", [
+        { id: "gpt-5.6-luna", options: reasoningEffort },
+        { id: "gpt-6-luna", options: reasoningEffort },
+        { id: "gpt-6.1-sol", options: reasoningEffort },
+      ]),
+      providerWith("antigravity", [
+        { id: "gemini-3-flash", options: thought },
+        { id: "gemini-4-neon", options: thought },
+        { id: "gemini-4-carbon", options: thought },
+      ]),
+    ]);
+
+    expect(resolveEntry(parseEntry("claudeAgent/opus effort=xhigh"), cat)).toEqual({
+      target: { providerInstanceId: "claudeAgent", model: "claude-opus-5-6", options: { effort: "xhigh" } },
+      viaAlias: true,
+      problems: [],
+    });
+    expect(resolveEntry(parseEntry("claudeAgent/fable effort=high"), cat).target.model).toBe("claude-fable-5-2");
+    expect(resolveEntry(parseEntry("claudeAgent/sonnet effort=high"), cat).target.model).toBe("claude-sonnet-5-0");
+    expect(resolveEntry(parseEntry("codex/gpt reasoningEffort=xhigh"), cat).target.model).toBe("gpt-6.1-sol");
+    expect(resolveEntry(parseEntry("antigravity/gemini thought_level=xhigh"), cat).target.model).toBe("gemini-4-neon");
+
+    // Multi-digit numeric segments compare numerically, not lexicographically.
+    const multiDigit = makeCatalog([
+      providerWith("claudeAgent", [
+        { id: "claude-opus-5", options: effort },
+        { id: "claude-opus-5-9", options: effort },
+        { id: "claude-opus-5-10", options: effort },
+      ]),
+      providerWith("codex", [
+        { id: "gpt-5.6-luna", options: reasoningEffort },
+        { id: "gpt-6-luna", options: reasoningEffort },
+      ]),
+    ]);
+    expect(resolveEntry(parseEntry("claudeAgent/claude-opus effort=high"), multiDigit).target.model).toBe("claude-opus-5-10");
+    expect(resolveEntry(parseEntry("codex/gpt reasoningEffort=high"), multiDigit).target.model).toBe("gpt-6-luna");
+
+    // Trailing zeros are equivalent, with ties broken by catalog order.
+    const trailingZeroA = makeCatalog([
+      providerWith("claudeAgent", [{ id: "claude-opus-5", options: effort }, { id: "claude-opus-5-0", options: effort }]),
+    ]);
+    const trailingZeroB = makeCatalog([
+      providerWith("claudeAgent", [{ id: "claude-opus-5-0", options: effort }, { id: "claude-opus-5", options: effort }]),
+    ]);
+    expect(resolveEntry(parseEntry("claudeAgent/opus"), trailingZeroA).target.model).toBe("claude-opus-5");
+    expect(resolveEntry(parseEntry("claudeAgent/opus"), trailingZeroB).target.model).toBe("claude-opus-5-0");
+  });
+
+  test("preserves catalog order when any matching candidate lacks a numeric version", () => {
+    const thought = [{ id: "thought_level", values: ["low", "medium", "high", "xhigh"] }];
+    const heliumFirst = makeCatalog([
+      providerWith("antigravity", [
+        { id: "gemini-helium", options: thought },
+        { id: "gemini-4-hydrogen", options: thought },
+      ]),
+    ]);
+    const neonFirst = makeCatalog([
+      providerWith("antigravity", [
+        { id: "gemini-4-neon", options: thought },
+        { id: "gemini-helium", options: thought },
+      ]),
+    ]);
+
+    expect(resolveEntry(parseEntry("antigravity/gemini thought_level=xhigh"), heliumFirst).target.model).toBe("gemini-helium");
+    expect(resolveEntry(parseEntry("antigravity/gemini thought_level=xhigh"), neonFirst).target.model).toBe("gemini-4-neon");
+  });
+
+  test("prefers unprefixed models for unprefixed aliases and preserves explicit route prefixes", () => {
+    const mixed = makeCatalog([
+      providerWith("opencode", [
+        { id: "openrouter/anthropic/claude-opus-6-0", options: [] },
+        { id: "claude-opus-5-5", options: [] },
+      ]),
+      providerWith("pi", [
+        { id: "gpt-7.0", options: [] },
+        { id: "openrouter/openai/gpt-6.5", options: [] },
+        { id: "openai-codex/gpt-5.6-luna", options: [] },
+        { id: "openai-codex/gpt-6.1-sol", options: [] },
+      ]),
+      providerWith("routedOnly", [
+        { id: "anthropic/claude-opus-5-5", options: [] },
+        { id: "anthropic/claude-opus-5-6", options: [] },
+      ]),
+    ]);
+
+    expect(resolveEntry(parseEntry("opencode/opus"), mixed).target.model).toBe("claude-opus-5-5");
+    expect(resolveEntry(parseEntry("pi/openai-codex/gpt"), mixed).target.model).toBe("openai-codex/gpt-6.1-sol");
+    expect(resolveEntry(parseEntry("routedOnly/opus"), mixed).target.model).toBe("anthropic/claude-opus-5-6");
+  });
+
+  test("exact pinned model IDs match directly while missing pinned IDs fail without alias fallback", () => {
+    const cat = makeCatalog([
+      providerWith("claudeAgent", [
+        { id: "claude-opus-5-6", options: [{ id: "effort", values: ["high", "xhigh"] }] },
+        { id: "claude-opus-5-5", options: [{ id: "effort", values: ["high", "xhigh"] }] },
+      ]),
+      providerWith("grok", [{ id: "grok-4.7", options: [] }]),
+    ]);
+
+    const exact = resolveEntry(parseEntry("claudeAgent/claude-opus-5-5 effort=high"), cat);
+    expect(exact).toEqual({
+      target: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: { effort: "high" } },
+      viaAlias: false,
+      problems: [],
+    });
+
+    expect(resolveEntry(parseEntry("grok/grok-9"), cat).problems).toEqual([
+      'grok/grok-9: "grok" does not list model "grok-9"',
+    ]);
+    expect(resolveEntry(parseEntry("claudeAgent/claude-opus-9-9"), cat).problems).toEqual([
+      'claudeAgent/claude-opus-9-9: "claudeAgent" does not list model "claude-opus-9-9"',
+    ]);
+    expect(check("bug-fix: claudeAgent/sonnet effort=high", catalog)).toEqual([
+      'bug-fix: claudeAgent/sonnet: "claudeAgent" lists no model matching alias "sonnet"',
+    ]);
+  });
+
+  test("validates options against the resolved concrete model and reports the resolved ID on errors", () => {
+    const cat = structuredClone(catalog);
+    cat.providers.find((p) => p.providerInstanceId === "claudeAgent").models.unshift({
+      id: "claude-opus-5-6",
+      options: [{ id: "effort", values: ["low", "medium", "high", "xhigh"] }],
+    });
+
+    expect(check("bug-fix: claudeAgent/opus effort=xhigh", cat)).toEqual([]);
+    expect(check("bug-fix: claudeAgent/opus effort=max\nswarm workers: claudeAgent/opus reasoningEffort=high", cat)).toEqual([
+      "bug-fix: claudeAgent/opus (resolved to claude-opus-5-6): effort=max is not one of low, medium, high, xhigh",
+      'swarm workers: claudeAgent/opus (resolved to claude-opus-5-6): no option "reasoningEffort" (has effort)',
+    ]);
+  });
+
+  test("detects duplicate resolved targets in panels and judges", () => {
+    expect(
+      check(`${PANEL}: claudeAgent/opus effort=high, grok/grok-4.7, claudeAgent/claude-opus-5-5 effort=high`),
+    ).toEqual([
+      `${PANEL}: lists the same target twice (resolved to claudeAgent/claude-opus-5-5 effort=high)`,
+    ]);
+    expect(
+      check(`arena cross-judge pool: claudeAgent/opus effort=high, claudeAgent/claude-opus effort=high, antigravity/gemini thought_level=xhigh`),
+    ).toEqual([
+      "arena cross-judge pool: lists the same target twice (resolved to claudeAgent/claude-opus-5-5 effort=high)",
+    ]);
+  });
+
+  test("enforces panel diversity on family aliases with and without a catalog", () => {
+    const withSonnet = structuredClone(catalog);
+    withSonnet.providers.find((p) => p.providerInstanceId === "claudeAgent").models.push({
+      id: "claude-sonnet-5-5",
+      options: [{ id: "effort", values: ["low", "medium", "high", "xhigh"] }],
+    });
+
+    for (const cat of [withSonnet, null]) {
+      expect(check(`${PANEL}: claudeAgent/opus effort=high, claudeAgent/sonnet effort=high`, cat)).toEqual([
+        `${PANEL}: a panel needs at least two model families among its targets (inherit-parent does not count), got claude`,
+      ]);
+      expect(check(`${PANEL}: claudeAgent/fable effort=high, claudeAgent/opus effort=high`, cat)).toEqual([]);
+    }
+  });
+
+  test("resolveSheet returns resolved concrete targets for both sheet lines and tier defaults", () => {
+    const result = resolveSheet(parseSheet("bug-fix: inherit-parent\nswarm workers: codex/gpt reasoningEffort=high\n"), {
+      roles,
+      defaults,
+      catalog,
+      retired,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.problems).toEqual([]);
+    expect(result.roles["bug-fix"]).toBeNull();
+    expect(result.roles["swarm workers"]).toEqual({
+      providerInstanceId: "codex",
+      model: "gpt-6.1-sol",
+      options: { reasoningEffort: "high" },
+    });
+    expect(result.roles["feature, refactoring"]).toEqual({
+      providerInstanceId: "claudeAgent",
+      model: "claude-opus-5-5",
+      options: { effort: "xhigh" },
+    });
+    expect(result.roles["arena runners"]).toEqual([
+      { providerInstanceId: "claudeAgent", model: "claude-fable-5-2", options: { effort: "high" } },
+      { providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: { effort: "high" } },
+      { providerInstanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "xhigh" } },
+    ]);
+  });
+});
+
 // Each test spawns real node processes, and the first node start on a cold CI
 // runner can take several seconds.
 const CLI_TIMEOUT = 30_000;
@@ -319,6 +553,41 @@ describe("t3-sheet.mjs CLI", () => {
 
   test("exits 0 on a sheet that dispatches", () => {
     expect(run(script, "bug-fix: grok/grok-4.7 reasoningEffort=xhigh\n").status).toBe(0);
+  }, CLI_TIMEOUT);
+
+  test("--resolve prints resolved JSON and exits 0 when valid, 1 when problems exist", () => {
+    const runResolve = (sheet) => {
+      writeFileSync(join(dir, "sheet.md"), sheet);
+      return spawnSync("node", [script, "--resolve", join(dir, "sheet.md"), catalogPath], { encoding: "utf8" });
+    };
+
+    const ok = runResolve("bug-fix: claudeAgent/opus effort=high\nswarm workers: codex/gpt reasoningEffort=medium\n");
+    expect(ok.status).toBe(0);
+    const parsedOk = JSON.parse(ok.stdout);
+    expect(parsedOk.ok).toBe(true);
+    expect(parsedOk.problems).toEqual([]);
+    expect(parsedOk.roles["bug-fix"]).toEqual({
+      providerInstanceId: "claudeAgent",
+      model: "claude-opus-5-5",
+      options: { effort: "high" },
+    });
+    expect(parsedOk.roles["swarm workers"]).toEqual({
+      providerInstanceId: "codex",
+      model: "gpt-6.1-sol",
+      options: { reasoningEffort: "medium" },
+    });
+    expect(parsedOk.roles["arena cross-judge pool"]).toEqual([
+      { providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: { effort: "high" } },
+      { providerInstanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "xhigh" } },
+    ]);
+
+    const bad = runResolve("bug-fix: claudeAgent/sonnet effort=high\n");
+    expect(bad.status).toBe(1);
+    const parsedBad = JSON.parse(bad.stdout);
+    expect(parsedBad.ok).toBe(false);
+    expect(parsedBad.problems).toEqual([
+      'bug-fix: claudeAgent/sonnet: "claudeAgent" lists no model matching alias "sonnet"',
+    ]);
   }, CLI_TIMEOUT);
 });
 
