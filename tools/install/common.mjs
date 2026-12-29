@@ -38,7 +38,11 @@ const gitUrl = (url) => {
   const match = clean.match(GITHUB_URL);
   return match ? { ...github(match[1]), label: clean } : { key: `git:${clean}`, label: clean };
 };
-const directory = (path) => ({ key: `local:${existsSync(path) ? realpathSync(path) : resolve(path)}`, label: path });
+const stripWinVerbatim = (path) => path.replace(/^\\\\\?\\([A-Za-z]:\\)/, "$1");
+const directory = (path) => {
+  const clean = stripWinVerbatim(path);
+  return { key: `local:${existsSync(clean) ? realpathSync.native(clean) : resolve(clean)}`, label: clean };
+};
 
 // The GitHub repository npx fetched this installer from, so a fork's own
 // `npx -y github:<owner>/t3-pstack` installs from that fork with no --source.
