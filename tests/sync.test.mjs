@@ -82,8 +82,23 @@ function underUmask(mask, body) {
 describe("applySubstitutions", () => {
   test("rewrites Cursor primitives and counts per rule", () => {
     const { text, counts } = applySubstitutions("Spawn it with `Task` and `run_in_background: true`.", RULES.substitutions);
-    expect(text).toBe('Spawn it with `delegate_task` and `mode: "async"`.');
+    expect(text).toBe("Spawn it with `delegate_task` and the startup check in poteto-mode's Dispatch on T3.");
     expect(counts.get("`Task`")).toBe(1);
+  });
+
+  test.each([
+    ["poteto-mode/SKILL.md", "**Defaults for every `Task` call.** `run_in_background: true`, agent mode (readonly strips MCP), file pointers not inlined context, and an explicit model per role, Project workers included."],
+    ["arena/SKILL.md", 'Spawn all N subagents in one message with `run_in_background: true`, each with the task'],
+    ["swarm/SKILL.md", 'Spawn all N workers in one message with `subagent_type: generalPurpose`, `environment: "cloud"`, `run_in_background: true`, and the step 3 model, left unset for `auto` or `inherit-parent`. Use `environment: "local"` only when the worker needs access to something on the user\'s computer.'],
+    ["thermos/SKILL.md", '3. Launch both subagents in the same message with `run_in_background: true`:'],
+    ["no-comments/SKILL.md", '1. Spawn `Task` with `subagent_type: "comment-sicko"`. Pass the scope.'],
+    ["poteto-mode/playbooks/autopilot-full.md", "Each owner is a Cursor cloud agent that builds, opens its PR"],
+  ])("%s follows the provider startup check", (file, upstream) => {
+    const rel = `skills/${file}`;
+    const { text } = applySubstitutions(upstream, RULES.substitutions, rel);
+    expect(text).toContain("Dispatch on T3");
+    expect(text).not.toMatch(/mode: "async"|in (?:one|the same) (?:response|message)/);
+    expect(readFileSync(join(import.meta.dir, "../plugins/pstack", rel), "utf8")).toContain(text);
   });
 
   test("a playbook's model default points at poteto-mode's Models section, whatever the slug", () => {
