@@ -30,7 +30,7 @@ export const hooksFile = (platform) =>
 // The session-start hook's scripts and what they read. A copy routes as
 // released only while each matches the plugin this run installs, and its
 // hooks.json is the one this run writes.
-const HOOK_FILES = ["hooks/session-start.sh", "hooks/session-start.ps1", "hooks/session-start-context.md", "skills/setup-pstack/scripts/read-sheet.sh"];
+const HOOK_FILES = ["hooks/session-start.sh", "hooks/session-start.ps1", "hooks/session-start-context.md", "skills/setup-pstack/scripts/read-sheet.sh", "skills/setup-pstack/scripts/provider-health.mjs"];
 const intact = (path, { pluginRoot, skills, platform }) =>
   pluginIntact(path, ANTIGRAVITY_MANIFEST, skills) &&
   HOOK_FILES.every((file) => existsSync(join(path, file)) && readFileSync(join(path, file)).equals(readFileSync(join(pluginRoot, file)))) &&

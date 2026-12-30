@@ -348,3 +348,93 @@ describe("without a machine sheet, each host reads only its own home sheet", () 
     }
   });
 });
+
+describe("degraded provider health injection", () => {
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  const past = new Date(Date.now() - 3_600_000).toISOString();
+
+  function runWithHealth(runtime, { sheet = null, health = null, xdg = false } = {}) {
+    const home = mkdtempSync(join(tmpdir(), "pstack-health-hook-"));
+    const configRoot = xdg ? join(home, "xdg") : join(home, ".config");
+    const sheetPath = join(configRoot, "t3-pstack", "models.md");
+    const healthPath = join(configRoot, "t3-pstack", "provider-health.json");
+    if (sheet !== null) {
+      mkdirSync(join(configRoot, "t3-pstack"), { recursive: true });
+      writeFileSync(sheetPath, sheet);
+    }
+    if (health !== null) {
+      mkdirSync(join(configRoot, "t3-pstack"), { recursive: true });
+      writeFileSync(healthPath, typeof health === "string" ? health : JSON.stringify(health, null, 2));
+    }
+    const { hooks, env, reply = (out) => out, silent = "" } = runtimes[runtime];
+    try {
+      const r = spawnSync("sh", ["-c", commands[hooks]], {
+        cwd: pluginRoot,
+        env: {
+          PATH: process.env.PATH,
+          HOME: home,
+          CLAUDE_PLUGIN_ROOT: pluginRoot,
+          ...(xdg ? { XDG_CONFIG_HOME: configRoot } : {}),
+          ...t3Env[hooks],
+          ...env(join(home, runtimes[runtime].sheetDir)),
+        },
+        encoding: "utf8",
+      });
+      return {
+        status: r.status,
+        out: r.stdout === silent ? r.stdout : naming(reply(r.stdout), sheetPath),
+        err: r.stderr,
+      };
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  for (const runtime of ["claude", "codex", "antigravity", "devin", "kiro", "opencode"]) {
+    const expectedMandate = runtimes[runtime].text ?? mandate;
+    test(`${runtime}: injects active degraded providers alongside the model sheet and skips expired entries`, () => {
+      const health = {
+        version: 1,
+        degraded: {
+          codex: { reason: "weekly quota reached", markedAt: past, cooldownUntil: future },
+          claudeAgent: { reason: "session limit", markedAt: past, cooldownUntil: future },
+          "antigravity/claude": { reason: "third-party quota", markedAt: past, cooldownUntil: future },
+          grok: { reason: "already reset", markedAt: past, cooldownUntil: past },
+        },
+      };
+      const expectedBlock =
+        `\nDegraded providers (skip until reset):\n` +
+        `- antigravity/claude: third-party quota (until ${future})\n` +
+        `- claudeAgent: session limit (until ${future})\n` +
+        `- codex: weekly quota reached (until ${future})\n`;
+      const withBoth = runWithHealth(runtime, { sheet: "bug-fix: claudeAgent/opus effort=high | antigravity/gemini thought_level=high\n", health });
+      expect(withBoth).toEqual({
+        status: 0,
+        out: withSheet(expectedMandate, ["bug-fix: claudeAgent/opus effort=high | antigravity/gemini thought_level=high"]) + expectedBlock,
+        err: "",
+      });
+
+      const healthOnly = runWithHealth(runtime, { health });
+      expect(healthOnly).toEqual({ status: 0, out: expectedMandate + expectedBlock, err: "" });
+    });
+
+    test(`${runtime}: injects no degraded block when entries are expired or JSON is corrupt`, () => {
+      const expired = { version: 1, degraded: { codex: { reason: "old", markedAt: past, cooldownUntil: past } } };
+      expect(runWithHealth(runtime, { health: expired })).toEqual({ status: 0, out: expectedMandate, err: "" });
+      expect(runWithHealth(runtime, { health: "{corrupt json" })).toEqual({ status: 0, out: expectedMandate, err: "" });
+    });
+  }
+
+  test("moves provider-health.json with XDG_CONFIG_HOME and stays off when session hook is off", () => {
+    const health = {
+      version: 1,
+      degraded: { claudeAgent: { reason: "quota", markedAt: past, cooldownUntil: future } },
+    };
+    const r = runWithHealth("antigravity", { health, xdg: true });
+    expect(r.status).toBe(0);
+    expect(r.out).toContain(`Degraded providers (skip until reset):\n- claudeAgent: quota (until ${future})\n`);
+
+    const off = runWithHealth("antigravity", { sheet: "session hook: off\n", health, xdg: true });
+    expect(off).toEqual({ status: 0, out: "{}\n", err: "" });
+  });
+});

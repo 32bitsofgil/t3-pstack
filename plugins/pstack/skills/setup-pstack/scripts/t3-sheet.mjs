@@ -17,6 +17,15 @@ import { fileURLToPath } from "node:url";
 const INHERIT = ["inherit-parent", "auto"];
 const HOOK_VALUES = ["on", "off"];
 
+function entryKey(entry) {
+  if (!entry) return "inherit-parent";
+  const pairs = Object.keys(entry.options)
+    .sort()
+    .map((id) => `${id}=${entry.options[id]}`)
+    .join(" ");
+  return pairs ? `${entry.providerInstanceId}/${entry.model} ${pairs}` : `${entry.providerInstanceId}/${entry.model}`;
+}
+
 // Throws on a malformed entry; returns null for an inherit alias.
 export function parseEntry(text) {
   const [target, ...pairs] = text.trim().split(/\s+/);
@@ -102,11 +111,21 @@ export function checkSheet(sheet, { roles, defaults, catalog, retired = [] }) {
       problems.push(`"${key}" is not a pstack role`);
       continue;
     }
-    const texts = value.split(",");
+    const commaParts = value.split(",");
     const isList = Array.isArray(defaults[role.tier]);
-    if (!isList && texts.length > 1) problems.push(`${key}: takes one entry, not a list`);
+    if (!isList && commaParts.length > 1) problems.push(`${key}: takes one entry, not a list`);
+    const isFallbackChain = !isList && commaParts.length === 1 && value.includes("|");
+    if (isList && commaParts.some((part) => part.includes("|"))) {
+      problems.push(`${key}: panel roles do not support "|" fallback chains`);
+      continue;
+    }
+    const texts = isFallbackChain ? value.split("|") : commaParts;
+    if (isFallbackChain && texts.some((t) => !t.trim())) {
+      problems.push(`${key}: empty entry in fallback chain`);
+    }
+    const nonEmptyTexts = isFallbackChain ? texts.filter((t) => t.trim()) : texts;
     const entries = [];
-    for (const text of texts) {
+    for (const text of nonEmptyTexts) {
       try {
         entries.push(parseEntry(text));
       } catch (err) {
@@ -119,8 +138,8 @@ export function checkSheet(sheet, { roles, defaults, catalog, retired = [] }) {
       problems.push(...found.map((p) => `${key}: ${p}`));
       if (!found.length) runnable.push(entry);
     }
-    const targets = texts.map((t) => t.trim()).filter((t) => !INHERIT.includes(t));
-    if (new Set(targets).size < targets.length) problems.push(`${key}: lists the same target twice`);
+    const keys = isFallbackChain ? entries.map(entryKey) : entries.filter(Boolean).map(entryKey);
+    if (new Set(keys).size < keys.length) problems.push(`${key}: lists the same target twice`);
     if (isList) {
       const families = panelFamilies(runnable);
       if (families.size < 2) {

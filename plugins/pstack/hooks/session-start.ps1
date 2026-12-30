@@ -57,6 +57,61 @@ $shown = @($lines | Where-Object { $_ -cmatch '^# (defaults|budget):' -or $_ -cn
 if (@($shown | Where-Object { $_ -cnotmatch '^#' }).Count) {
     $context += "`nModel sheet ($sheet):`n" + (($shown | ForEach-Object { "$_`n" }) -join '')
 }
+$healthPath = Join-Path $configRoot 't3-pstack\provider-health.json'
+if (Test-Path -LiteralPath $healthPath -PathType Leaf) {
+    try {
+        $healthRaw = [System.IO.File]::ReadAllText($healthPath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+        $health = $healthRaw | ConvertFrom-Json
+        $versionOk = ($health.version -is [int] -or $health.version -is [long] -or $health.version -is [double]) -and $health.version -eq 1
+        if ($health -and $versionOk -and $health.degraded -is [System.Management.Automation.PSCustomObject]) {
+            $nowUtc = [DateTimeOffset]::UtcNow
+            $degradedLines = @()
+            $names = @($health.degraded.PSObject.Properties.Name | Sort-Object)
+            foreach ($name in $names) {
+                if ($name -cnotmatch '^[A-Za-z0-9_-]+(/[A-Za-z0-9._-]+)*$') { continue }
+                $badSegment = $false
+                foreach ($seg in ($name -split '/')) {
+                    if ($seg -ceq '__proto__' -or $seg -ceq 'constructor' -or $seg -ceq 'prototype' -or $seg -ceq '.' -or $seg -ceq '..') {
+                        $badSegment = $true
+                        break
+                    }
+                }
+                if ($badSegment) { continue }
+                $entry = $health.degraded.PSObject.Properties[$name].Value
+                if (-not ($entry -is [System.Management.Automation.PSCustomObject]) -or -not $entry.cooldownUntil -or -not $entry.markedAt -or -not ($entry.reason -is [string])) { continue }
+                $until = [DateTimeOffset]::MinValue
+                $parsedUntil = $false
+                if ($entry.cooldownUntil -is [DateTime]) {
+                    $dt = [DateTime]$entry.cooldownUntil
+                    $kind = if ($dt.Kind -eq [DateTimeKind]::Unspecified) { [DateTimeKind]::Utc } else { $dt.Kind }
+                    $until = [DateTimeOffset]::new([DateTime]::SpecifyKind($dt, $kind))
+                    $parsedUntil = $true
+                } elseif ($entry.cooldownUntil -is [DateTimeOffset]) {
+                    $until = [DateTimeOffset]$entry.cooldownUntil
+                    $parsedUntil = $true
+                } else {
+                    $parsedUntil = [DateTimeOffset]::TryParse([string]$entry.cooldownUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$until)
+                }
+                $marked = [DateTimeOffset]::MinValue
+                $parsedMarked = $false
+                if ($entry.markedAt -is [DateTime] -or $entry.markedAt -is [DateTimeOffset]) {
+                    $parsedMarked = $true
+                } else {
+                    $parsedMarked = [DateTimeOffset]::TryParse([string]$entry.markedAt, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$marked)
+                }
+                if ($parsedUntil -and $parsedMarked -and $until -gt $nowUtc) {
+                    $reason = (([string]$entry.reason -replace '[\r\n\t]+', ' ') -replace '\s+', ' ').Trim()
+                    if ($reason) {
+                        $degradedLines += "- ${name}: ${reason} (until $($until.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')))"
+                    }
+                }
+            }
+            if ($degradedLines.Count) {
+                $context += "`nDegraded providers (skip until reset):`n" + (($degradedLines | ForEach-Object { "$_`n" }) -join '')
+            }
+        }
+    } catch { }
+}
 if ($Runtime -eq 'antigravity') {
     # Antigravity reads a JSON reply and injects each step's text as a system
     # message. Escaped as session-start.sh escapes it, so both write the same bytes.

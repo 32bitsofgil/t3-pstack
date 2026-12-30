@@ -205,6 +205,30 @@ describe("checkSheet against a catalog", () => {
     expect(check("bug-fix: claudeAgent/claude-fable-5-1, grok/grok-4.7")).toEqual(["bug-fix: takes one entry, not a list"]);
   });
 
+  test("single-role lines support pipe-separated ordered fallback chains", () => {
+    expect(
+      check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | antigravity/gemini-4-neon thought_level=high | inherit-parent\n"),
+    ).toEqual([]);
+    expect(check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | grok/grok-9")).toEqual([
+      'bug-fix: grok/grok-9: "grok" does not list model "grok-9"',
+    ]);
+    expect(check("bug-fix: claudeAgent/claude-opus-5-5 effort=high |")).toEqual(["bug-fix: empty entry in fallback chain"]);
+    expect(check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | | antigravity/gemini-4-neon thought_level=high")).toEqual([
+      "bug-fix: empty entry in fallback chain",
+    ]);
+    expect(
+      check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | claudeAgent/claude-opus-5-5  effort=high"),
+    ).toEqual(["bug-fix: lists the same target twice"]);
+    expect(
+      check("bug-fix: codex/gpt-6.1-sol reasoningEffort=high serviceTier=priority | codex/gpt-6.1-sol serviceTier=priority reasoningEffort=high"),
+    ).toEqual(["bug-fix: lists the same target twice"]);
+    expect(check("bug-fix: inherit-parent | inherit-parent")).toEqual(["bug-fix: lists the same target twice"]);
+    expect(check("bug-fix: inherit-parent | auto")).toEqual(["bug-fix: lists the same target twice"]);
+    expect(
+      check(`${PANEL}: claudeAgent/claude-opus-5-5 effort=high | antigravity/gemini-4-neon thought_level=high, grok/grok-4.7`),
+    ).toEqual([`${PANEL}: panel roles do not support "|" fallback chains`]);
+  });
+
   test("the cross-judge pool takes a list of two families, as a panel does", () => {
     const pool = "arena cross-judge pool";
     expect(check(`${pool}: claudeAgent/claude-opus-5-5 effort=high, antigravity/gemini-4-carbon thought_level=high`)).toEqual([]);

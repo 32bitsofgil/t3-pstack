@@ -73,7 +73,9 @@ const SHEET =
   "`~/.claude` on Claude Code, `$CODEX_HOME` or `~/.codex` on Codex). An entry is `<providerInstanceId>/<modelId>` plus `<optionId>=<value>` pairs, and it " +
   "maps onto `delegate_task`'s `target`, with the provider instance as `providerInstanceId`, the model as `model`, " +
   "and the pairs as `options`. It splits at its first `/`, so a model ID with its own `/`, such as OpenCode's " +
-  "`<provider>/<model>`, is written whole after it. Option IDs differ per provider, so take them from " +
+  "`<provider>/<model>`, is written whole after it. Single-role lines may list an ordered fallback chain separated by `|` " +
+  "(`primary | fallback1 | fallback2`), advancing to the next healthy target when a provider is listed in `Degraded providers` " +
+  "or cannot run child tasks. Option IDs differ per provider, so take them from " +
   "`orchestrator_capabilities`. `inherit-parent` or `auto` omits `target`.";
 
 export const entries = (models, role) => [models.tiers[role.tier]].flat();
@@ -91,6 +93,7 @@ export function sheetBlock(models) {
   const rows = models.roles.map((r) => `${r.role}: ${entries(models, r).join(", ")}`);
   return [
     "# pstack model configuration (T3). One line per role. Delete a line to fall back to the skill default.",
+    "# Single-role lines support `|` ordered fallbacks (`primary | fallback1`). Panel lines use `,`.",
     "# `inherit-parent` or `auto` as a value: the role runs on the parent chat's model (`delegate_task` omits `target`). Alias entries in a panel list still count toward its fan-out.",
     "# defaults: 3",
     "# budget: large (xhigh)",

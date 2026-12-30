@@ -12,7 +12,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { check, readJson, sameNameCheck, sameNameSkill, tempBeside } from "./common.mjs";
 import { INSTALL_RECORD } from "../plugin.mjs";
 
-const SESSION_START_FILES = ["hooks/session-start.sh", "hooks/session-start-context.md", "skills/setup-pstack/scripts/read-sheet.sh"];
+const SESSION_START_FILES = ["hooks/session-start.sh", "hooks/session-start-context.md", "skills/setup-pstack/scripts/read-sheet.sh", "skills/setup-pstack/scripts/provider-health.mjs"];
 const copyPath = (home) => join(real(home.dir), "t3-pstack");
 const hooksPath = (home) => join(home.dir, "hooks", "t3-pstack.json");
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
