@@ -708,6 +708,7 @@ describe("Antigravity", () => {
       ["hooks/session-start.ps1", remove],
       ["hooks/session-start-context.md", change],
       ["skills/setup-pstack/scripts/read-sheet.sh", remove],
+      ["skills/setup-pstack/scripts/provider-health.mjs", remove],
     ]) {
       const home = antigravityHome();
       installAntigravity(home, agy);

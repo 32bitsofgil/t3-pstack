@@ -19,7 +19,7 @@ const antigravityCommand = JSON.parse(antigravityHooksFile("win32"))["t3-pstack"
 
 // `env` is the environment T3 or another app hands the host; by default, T3's.
 // The output names the path of whichever sheet was read as `<sheet>`.
-async function runHook({ runtime = "codex", arg, sheet, codexHome, homeSheet, machineSheet, context = mandate, host = "cmd", env: hostEnv = t3Env[runtime] } = {}) {
+async function runHook({ runtime = "codex", arg, sheet, codexHome, homeSheet, machineSheet, health, context = mandate, host = "cmd", env: hostEnv = t3Env[runtime] } = {}) {
   const fixture = mkdtempSync(join(tmpdir(), "pstack windows hook "));
   try {
     const plugin = join(fixture, "plugin with spaces");
@@ -36,6 +36,10 @@ async function runHook({ runtime = "codex", arg, sheet, codexHome, homeSheet, ma
     if (machineSheet !== undefined) {
       mkdirSync(join(profile, ".config/t3-pstack"), { recursive: true });
       writeSheet(join(profile, ".config/t3-pstack/models.md"), machineSheet);
+    }
+    if (health !== undefined) {
+      mkdirSync(join(profile, ".config/t3-pstack"), { recursive: true });
+      writeFileSync(join(profile, ".config/t3-pstack/provider-health.json"), typeof health === "string" ? health : JSON.stringify(health, null, 2));
     }
     const contextPath = join(plugin, "hooks/session-start-context.md");
     if (context === null) rmSync(contextPath);
@@ -200,6 +204,36 @@ windows("Windows Antigravity SessionStart hook", () => {
   test("escapes quotes, backslashes, tabs, and line ends, and writes UTF-8", async () => {
     const context = 'Routing: "t3-pstack" in C:\\Users\\a b\tcafé 中文 🚀\r\nnext\n';
     expect(await run({ context })).toEqual({ status: 0, out: antigravityReply(context), err: "" });
+  });
+
+  test("injects active degraded providers without Node on PATH and skips expired or corrupt health files", async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const past = new Date(Date.now() - 3_600_000).toISOString();
+    const health = {
+      version: 1,
+      degraded: {
+        codex: { reason: "weekly quota", markedAt: past, cooldownUntil: future },
+        claudeAgent: { reason: "session limit", markedAt: past, cooldownUntil: future },
+        "antigravity/claude": { reason: "third-party\u001b quota", markedAt: past, cooldownUntil: future },
+        grok: { reason: "expired", markedAt: past, cooldownUntil: past },
+      },
+    };
+    const expectedBlock =
+      `\nDegraded providers (skip until reset):\n` +
+      `- antigravity/claude: third-party quota (until ${future})\n` +
+      `- claudeAgent: session limit (until ${future})\n` +
+      `- codex: weekly quota (until ${future})\n`;
+    expect(await run({ machineSheet: "bug-fix: claudeAgent/opus | antigravity/gemini\n", health })).toEqual({
+      status: 0,
+      out: antigravityReply(withSheet(mandate, ["bug-fix: claudeAgent/opus | antigravity/gemini"]) + expectedBlock),
+      err: "",
+    });
+    expect(await run({ health: { version: 1, degraded: { codex: { reason: "old", markedAt: past, cooldownUntil: past } } } })).toEqual({
+      status: 0,
+      out: antigravityReply(mandate),
+      err: "",
+    });
+    expect(await run({ health: "{corrupt" })).toEqual({ status: 0, out: antigravityReply(mandate), err: "" });
   });
 });
 

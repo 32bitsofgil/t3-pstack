@@ -70,10 +70,16 @@ const SHEET =
   "A role line in the model sheet overrides each one. The sheet is `~/.config/t3-pstack/models.md` " +
   "(`$XDG_CONFIG_HOME/t3-pstack/models.md` when that is set), one per machine, and `/setup-pstack` writes it. " +
   "When it is missing, read `t3-pstack-models.md` in the host's config directory (`$CLAUDE_CONFIG_DIR` or " +
-  "`~/.claude` on Claude Code, `$CODEX_HOME` or `~/.codex` on Codex). An entry is `<providerInstanceId>/<modelId>` plus `<optionId>=<value>` pairs, and it " +
-  "maps onto `delegate_task`'s `target`, with the provider instance as `providerInstanceId`, the model as `model`, " +
+  "`~/.claude` on Claude Code, `$CODEX_HOME` or `~/.codex` on Codex). An entry is `<providerInstanceId>/<modelOrAlias>` plus `<optionId>=<value>` pairs, and it " +
+  "maps onto `delegate_task`'s `target`, with the provider instance as `providerInstanceId`, the resolved model ID as `model`, " +
   "and the pairs as `options`. It splits at its first `/`, so a model ID with its own `/`, such as OpenCode's " +
-  "`<provider>/<model>`, is written whole after it. Option IDs differ per provider, so take them from " +
+  "`<provider>/<model>`, is written whole after it. Prefer exact IDs. Resolve family aliases (`opus`, `fable`, " +
+  "`sonnet`, `haiku`, their `claude-` forms, `gemini`, `gpt`, and `grok`) on that provider before checking " +
+  "health scopes, comparing families, or calling `delegate_task`. Use `orchestrator_capabilities` with `search` " +
+  "when `omittedModels` is nonzero. Keep the route prefix and choose the newest numeric version. Use catalog " +
+  "order for ties or unversioned matches. Single-role lines may list an ordered fallback chain separated by `|` " +
+  "(`primary | fallback1 | fallback2`), advancing to the next healthy target when a provider is listed in `Degraded providers` " +
+  "or cannot run child tasks. Option IDs differ per provider, so take them from " +
   "`orchestrator_capabilities`. `inherit-parent` or `auto` omits `target`.";
 
 export const entries = (models, role) => [models.tiers[role.tier]].flat();
@@ -91,6 +97,7 @@ export function sheetBlock(models) {
   const rows = models.roles.map((r) => `${r.role}: ${entries(models, r).join(", ")}`);
   return [
     "# pstack model configuration (T3). One line per role. Delete a line to fall back to the skill default.",
+    "# Single-role lines support `|` ordered fallbacks (`primary | fallback1`). Panel lines use `,`.",
     "# `inherit-parent` or `auto` as a value: the role runs on the parent chat's model (`delegate_task` omits `target`). Alias entries in a panel list still count toward its fan-out.",
     "# defaults: 3",
     "# budget: large (xhigh)",

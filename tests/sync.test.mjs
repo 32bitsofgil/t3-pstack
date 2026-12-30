@@ -82,8 +82,23 @@ function underUmask(mask, body) {
 describe("applySubstitutions", () => {
   test("rewrites Cursor primitives and counts per rule", () => {
     const { text, counts } = applySubstitutions("Spawn it with `Task` and `run_in_background: true`.", RULES.substitutions);
-    expect(text).toBe('Spawn it with `delegate_task` and `mode: "async"`.');
+    expect(text).toBe("Spawn it with `delegate_task` and the startup check in poteto-mode's Dispatch on T3.");
     expect(counts.get("`Task`")).toBe(1);
+  });
+
+  test.each([
+    ["poteto-mode/SKILL.md", "**Defaults for every `Task` call.** `run_in_background: true`, agent mode (readonly strips MCP), file pointers not inlined context, and an explicit model per role, Project workers included."],
+    ["arena/SKILL.md", 'Spawn all N subagents in one message with `run_in_background: true`, each with the task'],
+    ["swarm/SKILL.md", 'Spawn all N workers in one message with `subagent_type: generalPurpose`, `environment: "cloud"`, `run_in_background: true`, and the step 3 model, left unset for `auto` or `inherit-parent`. Use `environment: "local"` only when the worker needs access to something on the user\'s computer.'],
+    ["thermos/SKILL.md", '3. Launch both subagents in the same message with `run_in_background: true`:'],
+    ["no-comments/SKILL.md", '1. Spawn `Task` with `subagent_type: "comment-sicko"`. Pass the scope.'],
+    ["poteto-mode/playbooks/autopilot-full.md", "Each owner is a Cursor cloud agent that builds, opens its PR"],
+  ])("%s follows the provider startup check", (file, upstream) => {
+    const rel = `skills/${file}`;
+    const { text } = applySubstitutions(upstream, RULES.substitutions, rel);
+    expect(text).toContain("Dispatch on T3");
+    expect(text).not.toMatch(/mode: "async"|in (?:one|the same) (?:response|message)/);
+    expect(readFileSync(join(import.meta.dir, "../plugins/pstack", rel), "utf8")).toContain(text);
   });
 
   test("a playbook's model default points at poteto-mode's Models section, whatever the slug", () => {
@@ -194,7 +209,7 @@ describe("applySubstitutions", () => {
 
   // The T3 behavior the port adds on an upstream anchor: each must survive.
   test.each([
-    ["skills/poteto-mode/SKILL.md", "its checkout, its uncommitted changes, or a process it still runs.", ["**Dispatch on T3.**", "dispatch ledger", "`BLOCKED: independent review`", "`clientRequestId`", "you are a leaf", "`isolation: \"worktree\"`", "`Unable to resolve the parent checkout commit`", "after the worker.md pointer"]],
+    ["skills/poteto-mode/SKILL.md", "its checkout, its uncommitted changes, or a process it still runs.", ["**Dispatch on T3.**", "dispatch ledger", "`BLOCKED: independent review`", "`clientRequestId`", "you are a leaf", "`isolation: \"worktree\"`", "`Unable to resolve the parent checkout commit`", "after the worker.md pointer", "`Degraded providers`", "provider-health.mjs", 'mode: "wait", timeoutMs: 20000', 'mode: "async"', "waitTimedOut", "executedModel: null", "primary | fallback1 | fallback2"]],
     ["skills/poteto-mode/SKILL.md", "- Starting any agent, whether a Task subagent or a Project worker → the first line of its kickoff is `Read <path>/worker.md before anything else.`", ["`delegate_task`", "${CODEX_HOME:-~/.codex}/plugins/", "${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/config/plugins/", "${KIRO_HOME:-~/.kiro}/t3-pstack/", "~/.local/share/t3-pstack/plugin/"]],
     ["skills/poteto-mode/worker.md", "- If you start an agent, the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of the folder that holds this file.", ["${CODEX_HOME:-~/.codex}/plugins/", "${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/config/plugins/", "${KIRO_HOME:-~/.kiro}/t3-pstack/", "~/.local/share/t3-pstack/plugin/", "you are a leaf", "Never call `watch_pull_request`"]],
     ["agents/poteto-agent.md", "With no path, before any other work, search `~/.cursor/plugins/` for a file whose path ends in `skills/poteto-mode/SKILL.md`. If more than one file matches, use the copy whose `.cursor-plugin/plugin.json` has the highest `version`.", ["`${CODEX_HOME:-~/.codex}/plugins/` on Codex", "`${T3CODE_HOME:-~/.t3}/userdata/providers/antigravity/*/config/plugins/t3-pstack/` on Antigravity", "`${KIRO_HOME:-~/.kiro}/t3-pstack/` on Kiro", "`~/.local/share/t3-pstack/plugin/` on Claude Code and OpenCode"]],

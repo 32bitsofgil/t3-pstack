@@ -205,6 +205,60 @@ describe("checkSheet against a catalog", () => {
     expect(check("bug-fix: claudeAgent/claude-fable-5-1, grok/grok-4.7")).toEqual(["bug-fix: takes one entry, not a list"]);
   });
 
+  test("family aliases dispatch in fallback chains and panels", () => {
+    expect(check("bug-fix: claudeAgent/opus effort=high | antigravity/gemini thought_level=high")).toEqual([]);
+    expect(check(`${PANEL}: claudeAgent/fable effort=medium, claudeAgent/opus effort=medium`)).toEqual([]);
+    expect(check("bug-fix: claudeAgent/opus | claudeAgent/claude-opus-5-5")).toEqual([
+      "bug-fix: lists the same target twice (resolved to claudeAgent/claude-opus-5-5)",
+    ]);
+    expect(check(`${PANEL}: claudeAgent/opus, other/route/sonnet`, null)).toEqual([
+      `${PANEL}: a panel needs at least two model families among its targets (inherit-parent does not count), got claude`,
+    ]);
+    expect(check(`${PANEL}: claudeAgent/fable, claudeAgent/opus`, null)).toEqual([]);
+  });
+
+  test("family aliases validate the newest model's options and never replace missing pins", () => {
+    const next = structuredClone(catalog);
+    next.providers.find((p) => p.providerInstanceId === "claudeAgent").models.push(
+      { id: "claude-opus-5-9" },
+      { id: "claude-opus-5-10", options: [{ id: "effort", values: ["low"] }] },
+    );
+    expect(check("bug-fix: claudeAgent/claude-opus effort=high", next)).toEqual([
+      "bug-fix: claudeAgent/claude-opus (resolved to claude-opus-5-10): effort=high is not one of low",
+    ]);
+    expect(check("bug-fix: claudeAgent/claude-opus-5-5 effort=high", next)).toEqual([]);
+    expect(check("bug-fix: claudeAgent/claude-opus-9", next)).toEqual([
+      'bug-fix: claudeAgent/claude-opus-9: "claudeAgent" does not list model "claude-opus-9"',
+    ]);
+    expect(check("bug-fix: claudeAgent/sonnet")).toEqual([
+      'bug-fix: claudeAgent/sonnet: "claudeAgent" lists no model matching alias "sonnet"',
+    ]);
+  });
+
+  test("single-role lines support pipe-separated ordered fallback chains", () => {
+    expect(
+      check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | antigravity/gemini-4-neon thought_level=high | inherit-parent\n"),
+    ).toEqual([]);
+    expect(check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | grok/grok-9")).toEqual([
+      'bug-fix: grok/grok-9: "grok" does not list model "grok-9"',
+    ]);
+    expect(check("bug-fix: claudeAgent/claude-opus-5-5 effort=high |")).toEqual(["bug-fix: empty entry in fallback chain"]);
+    expect(check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | | antigravity/gemini-4-neon thought_level=high")).toEqual([
+      "bug-fix: empty entry in fallback chain",
+    ]);
+    expect(
+      check("bug-fix: claudeAgent/claude-opus-5-5 effort=high | claudeAgent/claude-opus-5-5  effort=high"),
+    ).toEqual(["bug-fix: lists the same target twice"]);
+    expect(
+      check("bug-fix: codex/gpt-6.1-sol reasoningEffort=high serviceTier=priority | codex/gpt-6.1-sol serviceTier=priority reasoningEffort=high"),
+    ).toEqual(["bug-fix: lists the same target twice"]);
+    expect(check("bug-fix: inherit-parent | inherit-parent")).toEqual(["bug-fix: lists the same target twice"]);
+    expect(check("bug-fix: inherit-parent | auto")).toEqual(["bug-fix: lists the same target twice"]);
+    expect(
+      check(`${PANEL}: claudeAgent/claude-opus-5-5 effort=high | antigravity/gemini-4-neon thought_level=high, grok/grok-4.7`),
+    ).toEqual([`${PANEL}: panel roles do not support "|" fallback chains`]);
+  });
+
   test("the cross-judge pool takes a list of two families, as a panel does", () => {
     const pool = "arena cross-judge pool";
     expect(check(`${pool}: claudeAgent/claude-opus-5-5 effort=high, antigravity/gemini-4-carbon thought_level=high`)).toEqual([]);
@@ -301,10 +355,33 @@ const CLI_TIMEOUT = 30_000;
 
 describe("t3-sheet.mjs CLI", () => {
   const dir = mkdtempSync(join(tmpdir(), "t3-sheet-"));
-  const run = (path, sheet) => {
+  const run = (path, sheet, ...flags) => {
     writeFileSync(join(dir, "sheet.md"), sheet);
-    return spawnSync("node", [path, join(dir, "sheet.md"), catalogPath], { encoding: "utf8" });
+    return spawnSync("node", [path, ...flags, join(dir, "sheet.md"), catalogPath], { encoding: "utf8" });
   };
+
+  test("--resolve keeps fallback order, panel seats, inheritance and single targets", () => {
+    const sheet = [
+      "bug-fix: claudeAgent/opus effort=high | codex/gpt | auto",
+      "swarm workers: claudeAgent/haiku",
+      "arena runners: claudeAgent/fable, claudeAgent/opus, inherit-parent",
+    ].join("\n");
+    const result = run(script, sheet, "--resolve");
+    expect(result.status).toBe(0);
+    const { ok, roles } = JSON.parse(result.stdout);
+    expect(ok).toBe(true);
+    expect(roles["bug-fix"]).toEqual([
+      { providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: { effort: "high" } },
+      { providerInstanceId: "codex", model: "gpt-6.1-sol", options: {} },
+      null,
+    ]);
+    expect(roles["swarm workers"].model).toBe("claude-haiku-4-5");
+    expect(roles["arena runners"].map((seat) => seat?.model ?? null)).toEqual(["claude-fable-5-2", "claude-opus-5-5", null]);
+    expect(roles["perf-issue"].model).toBe("claude-opus-5-5");
+    const bad = run(script, "bug-fix: claudeAgent/sonnet", "--resolve");
+    expect(bad.status).toBe(1);
+    expect(JSON.parse(bad.stdout).ok).toBe(false);
+  }, CLI_TIMEOUT);
 
   test("prints each problem and exits 1, through a symlink too", () => {
     symlinkSync(script, join(dir, "linked.mjs"));
