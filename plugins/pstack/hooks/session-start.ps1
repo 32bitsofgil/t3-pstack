@@ -100,7 +100,7 @@ if (Test-Path -LiteralPath $healthPath -PathType Leaf) {
                     $parsedMarked = [DateTimeOffset]::TryParse([string]$entry.markedAt, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$marked)
                 }
                 if ($parsedUntil -and $parsedMarked -and $until -gt $nowUtc) {
-                    $reason = (([string]$entry.reason -replace '[\r\n\t]+', ' ') -replace '\s+', ' ').Trim()
+                    $reason = ([string]$entry.reason -replace '[\s\p{Cc}]+', ' ').Trim()
                     if ($reason) {
                         $degradedLines += "- ${name}: ${reason} (until $($until.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')))"
                     }

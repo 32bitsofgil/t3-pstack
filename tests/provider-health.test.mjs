@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import {
   clearProvider,
@@ -218,6 +219,19 @@ describe("provider-health state operations", () => {
 });
 
 describe("provider-health.mjs CLI", () => {
+  test("keeps cooldowns from concurrent marks on one health file", async () => {
+    const file = join(makeTemp(), "provider-health.json");
+    const run = promisify(execFile);
+    const ids = Array.from({ length: 32 }, (_, i) => `provider-${i}`);
+    const results = await Promise.allSettled(ids.map((id) =>
+      run("node", [script, "mark", id, "--reason", "quota", "--file", file]),
+    ));
+    expect(results.filter((result) => result.status === "rejected")).toEqual([]);
+
+    const { stdout } = await run("node", [script, "status", "--json", "--file", file]);
+    expect(Object.keys(JSON.parse(stdout).degraded).sort()).toEqual(ids.sort());
+  }, CLI_TIMEOUT);
+
   test("runCli handles mark, status, --json, --hook, clear, and invalid arguments", () => {
     const dir = makeTemp();
     const env = { XDG_CONFIG_HOME: dir };

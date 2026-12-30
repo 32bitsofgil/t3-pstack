@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,8 @@ export const DEFAULT_COOLDOWN_MINUTES = 60;
 
 const TARGET_KEY_RE = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9._-]+)*$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype", ".", ".."]);
+const LOCK_WAIT_MS = 5_000;
+const lockWait = new Int32Array(new SharedArrayBuffer(4));
 
 function emptyDegraded() {
   return Object.create(null);
@@ -28,8 +30,7 @@ function toNowMs(now) {
 
 export function sanitizeReason(reason) {
   return String(reason ?? "")
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/[\s\p{Cc}]+/gu, " ")
     .trim();
 }
 
@@ -123,9 +124,58 @@ function readRawHealth(filePath) {
   }
 }
 
-export function writeHealthAtomic(filePath, state) {
-  const target = existsSync(filePath) ? realpathSync(filePath) : filePath;
-  mkdirSync(dirname(target), { recursive: true });
+function removeAbandonedLock(lock) {
+  try {
+    const entries = readdirSync(lock);
+    if (entries.length) {
+      const [owner] = entries;
+      const match = /^(\d+)-[a-f0-9-]+$/.exec(owner);
+      if (entries.length !== 1 || !match) return;
+      try {
+        process.kill(Number(match[1]), 0);
+        return;
+      } catch (err) {
+        if (err.code !== "ESRCH") return;
+      }
+      rmSync(join(lock, owner), { force: true });
+    }
+    rmdirSync(lock);
+  } catch (err) {
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(err.code)) throw err;
+  }
+}
+
+function withHealthLock(filePath, update) {
+  const path = resolve(filePath);
+  mkdirSync(dirname(path), { recursive: true });
+  const target = existsSync(path) ? realpathSync(path) : join(realpathSync(dirname(path)), basename(path));
+  const lock = `${target}.lock`;
+  const staging = mkdtempSync(`${lock}.`);
+  try {
+    writeFileSync(join(staging, `${process.pid}-${randomUUID()}`), "");
+    const deadline = performance.now() + LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        renameSync(staging, lock);
+        break;
+      } catch (err) {
+        if (!["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"].includes(err.code)) throw err;
+        removeAbandonedLock(lock);
+        if (performance.now() >= deadline) throw new Error(`timed out waiting for ${lock}`);
+        Atomics.wait(lockWait, 0, 0, 10);
+      }
+    }
+    try {
+      return update(target);
+    } finally {
+      renameSync(lock, staging);
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+function writeHealthAtomic(target, state) {
   const ordered = {};
   for (const id of Object.keys(state.degraded ?? {}).sort()) {
     if (isValidProviderId(id)) ordered[id] = state.degraded[id];
@@ -144,8 +194,12 @@ export function writeHealthAtomic(filePath, state) {
 export function getStatus(filePath, { now = new Date(), prune = true } = {}) {
   const raw = readRawHealth(filePath);
   const { state, pruned } = pruneExpired(raw.state, now);
-  if (prune && raw.exists && !raw.corrupt && pruned.length > 0) {
-    writeHealthAtomic(filePath, state);
+  if (prune && !raw.corrupt && pruned.length > 0) {
+    return withHealthLock(filePath, (target) => {
+      const latest = getStatus(target, { now, prune: false });
+      if (!latest.corrupt && latest.pruned.length > 0) writeHealthAtomic(target, latest);
+      return latest;
+    });
   }
   return { version: HEALTH_VERSION, degraded: { ...state.degraded }, pruned, corrupt: raw.corrupt };
 }
@@ -176,35 +230,37 @@ export function markProvider(
       throw new Error(`invalid --minutes "${minutes}" (exceeds valid date range)`);
     }
   }
-  const raw = readRawHealth(filePath);
-  const { state } = pruneExpired(raw.state, nowMs);
   const entry = {
     reason: cleanReason,
     markedAt: new Date(nowMs).toISOString(),
     cooldownUntil: new Date(untilMs).toISOString(),
   };
-  state.degraded[providerInstanceId] = entry;
-  writeHealthAtomic(filePath, state);
-  return { version: HEALTH_VERSION, degraded: { ...state.degraded }, entry };
+  return withHealthLock(filePath, (target) => {
+    const { state } = pruneExpired(readRawHealth(target).state, nowMs);
+    state.degraded[providerInstanceId] = entry;
+    writeHealthAtomic(target, state);
+    return { version: HEALTH_VERSION, degraded: { ...state.degraded }, entry };
+  });
 }
 
 export function clearProvider(filePath, providerInstanceId, { all = false, now = new Date() } = {}) {
-  const raw = readRawHealth(filePath);
-  if (all) {
-    const cleared = Object.keys(raw.state.degraded).sort();
-    if (raw.exists) writeHealthAtomic(filePath, emptyState());
-    return { version: HEALTH_VERSION, degraded: {}, cleared };
-  }
-  if (!isValidProviderId(providerInstanceId)) {
+  if (!all && !isValidProviderId(providerInstanceId)) {
     throw new Error(`invalid providerInstanceId "${providerInstanceId}"`);
   }
-  const { state, pruned } = pruneExpired(raw.state, now);
-  const had = Object.hasOwn(state.degraded, providerInstanceId);
-  if (had) delete state.degraded[providerInstanceId];
-  if (raw.exists && (had || pruned.length > 0 || raw.corrupt)) {
-    writeHealthAtomic(filePath, state);
-  }
-  return { version: HEALTH_VERSION, degraded: { ...state.degraded }, cleared: had ? [providerInstanceId] : [] };
+  if (!existsSync(filePath)) return { version: HEALTH_VERSION, degraded: {}, cleared: [] };
+  return withHealthLock(filePath, (target) => {
+    const raw = readRawHealth(target);
+    if (all) {
+      const cleared = Object.keys(raw.state.degraded).sort();
+      if (raw.exists) writeHealthAtomic(target, emptyState());
+      return { version: HEALTH_VERSION, degraded: {}, cleared };
+    }
+    const { state, pruned } = pruneExpired(raw.state, now);
+    const had = Object.hasOwn(state.degraded, providerInstanceId);
+    if (had) delete state.degraded[providerInstanceId];
+    if (raw.exists && (had || pruned.length > 0 || raw.corrupt)) writeHealthAtomic(target, state);
+    return { version: HEALTH_VERSION, degraded: { ...state.degraded }, cleared: had ? [providerInstanceId] : [] };
+  });
 }
 
 export function formatHookBlock(state, now = new Date()) {

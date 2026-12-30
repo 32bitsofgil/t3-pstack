@@ -398,7 +398,7 @@ describe("degraded provider health injection", () => {
         degraded: {
           codex: { reason: "weekly quota reached", markedAt: past, cooldownUntil: future },
           claudeAgent: { reason: "session limit", markedAt: past, cooldownUntil: future },
-          "antigravity/claude": { reason: "third-party quota", markedAt: past, cooldownUntil: future },
+          "antigravity/claude": { reason: "third-party\u001b quota", markedAt: past, cooldownUntil: future },
           grok: { reason: "already reset", markedAt: past, cooldownUntil: past },
         },
       };

@@ -214,7 +214,7 @@ windows("Windows Antigravity SessionStart hook", () => {
       degraded: {
         codex: { reason: "weekly quota", markedAt: past, cooldownUntil: future },
         claudeAgent: { reason: "session limit", markedAt: past, cooldownUntil: future },
-        "antigravity/claude": { reason: "third-party quota", markedAt: past, cooldownUntil: future },
+        "antigravity/claude": { reason: "third-party\u001b quota", markedAt: past, cooldownUntil: future },
         grok: { reason: "expired", markedAt: past, cooldownUntil: past },
       },
     };
