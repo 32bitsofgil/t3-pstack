@@ -17,6 +17,33 @@ import { fileURLToPath } from "node:url";
 const INHERIT = ["inherit-parent", "auto"];
 const HOOK_VALUES = ["on", "off"];
 
+const ALIAS_SPECS = {
+  opus: { family: "claude", match: /^claude-opus(?:-|$)/, versionPrefix: /^claude-opus-/ },
+  fable: { family: "claude-fable", match: /^claude-fable(?:-|$)/, versionPrefix: /^claude-fable-/ },
+  sonnet: { family: "claude", match: /^claude-sonnet(?:-|$)/, versionPrefix: /^claude-sonnet-/ },
+  haiku: { family: "claude", match: /^claude-haiku(?:-|$)/, versionPrefix: /^claude-haiku-/ },
+  gemini: { family: "gemini", match: /^gemini(?:-|$)/, versionPrefix: /^gemini-/ },
+  gpt: { family: "gpt", match: /^gpt(?:-|$)/, versionPrefix: /^gpt-/ },
+  grok: { family: "grok", match: /^grok(?:-|$)/, versionPrefix: /^grok-/ },
+};
+
+export const MODEL_ALIASES = Object.freeze({
+  ...ALIAS_SPECS,
+  "claude-opus": ALIAS_SPECS.opus,
+  "claude-fable": ALIAS_SPECS.fable,
+  "claude-sonnet": ALIAS_SPECS.sonnet,
+  "claude-haiku": ALIAS_SPECS.haiku,
+});
+
+function splitModel(model) {
+  const slash = model.lastIndexOf("/");
+  return slash === -1 ? { prefix: "", tail: model } : { prefix: model.slice(0, slash + 1), tail: model.slice(slash + 1) };
+}
+
+function copyOptions(options) {
+  return Object.assign(Object.create(null), options);
+}
+
 function entryKey(entry) {
   if (!entry) return "inherit-parent";
   const pairs = Object.keys(entry.options)
@@ -24,6 +51,43 @@ function entryKey(entry) {
     .map((id) => `${id}=${entry.options[id]}`)
     .join(" ");
   return pairs ? `${entry.providerInstanceId}/${entry.model} ${pairs}` : `${entry.providerInstanceId}/${entry.model}`;
+}
+
+function duplicateTarget(entries) {
+  const seen = new Set();
+  for (const entry of entries) {
+    const key = entryKey(entry);
+    if (seen.has(key)) return key;
+    seen.add(key);
+  }
+  return null;
+}
+
+function extractVersion(id, spec) {
+  const { tail } = splitModel(id);
+  if (!spec.versionPrefix.test(tail)) return null;
+  const rest = tail.replace(spec.versionPrefix, "");
+  const match = rest.match(/^(\d+(?:[.-]\d+)*)/);
+  return match ? match[1].split(/[.-]/).map(Number) : null;
+}
+
+function compareVersions(a, b) {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function pickNewest(candidates, spec) {
+  const versioned = candidates.map((model) => ({ model, version: extractVersion(model.id, spec) }));
+  if (versioned.some((c) => !c.version)) return candidates[0];
+  let best = versioned[0];
+  for (let i = 1; i < versioned.length; i++) {
+    if (compareVersions(versioned[i].version, best.version) > 0) best = versioned[i];
+  }
+  return best.model;
 }
 
 // Throws on a malformed entry; returns null for an inherit alias.
@@ -50,8 +114,9 @@ export function parseEntry(text) {
 // Claude, and an OpenCode route prefix such as `openrouter/` decides nothing.
 // Fable is its own family, `claude-fable`, as Lauren's pstack has it since 0.15.42.
 export function family(model) {
-  const id = model.split("/").pop();
-  return /^claude-fable(?:-|$)/.test(id) ? "claude-fable" : id.split("-")[0];
+  const id = splitModel(model).tail;
+  if (Object.hasOwn(MODEL_ALIASES, id)) return MODEL_ALIASES[id].family;
+  return MODEL_ALIASES.fable.match.test(id) ? MODEL_ALIASES.fable.family : id.split("-")[0];
 }
 
 // A panel's families among its concrete targets. An inherit entry does not
@@ -76,6 +141,77 @@ export function parseSheet(markdown) {
     });
 }
 
+export function resolveEntry(entry, catalog) {
+  if (!entry) return { target: null, viaAlias: false, problems: [] };
+  if (!catalog) {
+    return {
+      target: { providerInstanceId: entry.providerInstanceId, model: entry.model, options: copyOptions(entry.options) },
+      viaAlias: false,
+      problems: [],
+    };
+  }
+  const { providerInstanceId, model, options } = entry;
+  const at = `${providerInstanceId}/${model}`;
+  const provider = catalog.providers.find((p) => p.providerInstanceId === providerInstanceId);
+  if (!provider) {
+    return { target: null, viaAlias: false, problems: [`${at}: no provider instance "${providerInstanceId}" in this T3`] };
+  }
+  if (!provider.canRunChildTask || provider.canRunCrossProviderChildTask === false) {
+    const why = (provider.constraints ?? []).join(" ");
+    return {
+      target: null,
+      viaAlias: false,
+      problems: [`${at}: "${providerInstanceId}" cannot run child tasks${why ? ` (${why})` : ""}`],
+    };
+  }
+  const models = provider.models ?? [];
+  let listed = models.find((m) => m.id === model);
+  let viaAlias = false;
+  if (!listed) {
+    const { prefix, tail } = splitModel(model);
+    const spec = Object.hasOwn(MODEL_ALIASES, tail) ? MODEL_ALIASES[tail] : null;
+    if (!spec) {
+      return {
+        target: null,
+        viaAlias: false,
+        problems: [`${at}: "${providerInstanceId}" does not list model "${model}"`],
+      };
+    }
+    let matches = models.filter((m) => {
+      const parts = splitModel(m.id);
+      if (prefix && parts.prefix !== prefix) return false;
+      return spec.match.test(parts.tail);
+    });
+    if (!prefix) {
+      const unprefixed = matches.filter((m) => !m.id.includes("/"));
+      if (unprefixed.length) matches = unprefixed;
+    }
+    if (!matches.length) {
+      return {
+        target: null,
+        viaAlias: true,
+        problems: [`${at}: "${providerInstanceId}" lists no model matching alias "${model}"`],
+      };
+    }
+    listed = pickNewest(matches, spec);
+    viaAlias = true;
+  }
+  const label = viaAlias ? `${at} (resolved to ${listed.id})` : at;
+  const known = listed.options ?? [];
+  const problems = [];
+  for (const [id, value] of Object.entries(options)) {
+    const option = known.find((o) => o.id === id);
+    const allowed = allowedValues(option);
+    if (!option) problems.push(`${label}: no option "${id}" (has ${known.map((o) => o.id).join(", ") || "none"})`);
+    else if (!allowed.includes(value)) problems.push(`${label}: ${id}=${value} is not one of ${allowed.join(", ")}`);
+  }
+  return {
+    target: { providerInstanceId, model: listed.id, options: copyOptions(options) },
+    viaAlias,
+    problems,
+  };
+}
+
 // Problems with a parsed sheet, for the role vocabulary of models.json (each
 // role with its `tier`, and the `alias` a released sheet may still use), its
 // tier defaults, and an `orchestrator_capabilities` catalog. A role whose tier
@@ -85,8 +221,9 @@ export function parseSheet(markdown) {
 // A `retired` role's line is one a released sheet still carries and no skill
 // reads, so it passes unchecked until setup-pstack drops it.
 // With no catalog, as in the installer's doctor, only the grammar is checked.
-export function checkSheet(sheet, { roles, defaults, catalog, retired = [] }) {
+export function resolveSheet(sheet, { roles, defaults, catalog, retired = [] }) {
   const problems = [];
+  const resolved = {};
   const byRole = new Map(roles.flatMap((r) => [[r.role, r], ...(r.alias ? [[r.alias, r]] : [])]));
   const seen = new Set();
   for (const { line, key, value } of sheet) {
@@ -96,7 +233,8 @@ export function checkSheet(sheet, { roles, defaults, catalog, retired = [] }) {
     }
     if (retired.includes(key)) continue;
     const canonical = byRole.get(key)?.role ?? key;
-    if (seen.has(canonical)) problems.push(`"${key}" appears twice; only one line may set it`);
+    const duplicateRole = seen.has(canonical);
+    if (duplicateRole) problems.push(`"${key}" appears twice; only one line may set it`);
     seen.add(canonical);
     if (key === "session hook") {
       if (!HOOK_VALUES.includes(value)) problems.push(`session hook: "${value}" is not on or off`);
@@ -132,51 +270,45 @@ export function checkSheet(sheet, { roles, defaults, catalog, retired = [] }) {
         problems.push(`${key}: ${err.message}`);
       }
     }
-    const runnable = [];
-    for (const entry of entries.filter(Boolean)) {
-      const found = checkTarget(entry, catalog);
+    const roleTargets = [];
+    for (const entry of entries) {
+      const { target, problems: found } = resolveEntry(entry, catalog);
       problems.push(...found.map((p) => `${key}: ${p}`));
-      if (!found.length) runnable.push(entry);
+      if (!found.length) roleTargets.push(target);
     }
-    const keys = isFallbackChain ? entries.map(entryKey) : entries.filter(Boolean).map(entryKey);
-    if (new Set(keys).size < keys.length) problems.push(`${key}: lists the same target twice`);
+    if (duplicateTarget(isFallbackChain ? entries : entries.filter(Boolean))) {
+      problems.push(`${key}: lists the same target twice`);
+    } else if (catalog) {
+      const duplicate = duplicateTarget(roleTargets.filter(Boolean));
+      if (duplicate) problems.push(`${key}: lists the same target twice (resolved to ${duplicate})`);
+    }
     if (isList) {
-      const families = panelFamilies(runnable);
+      const families = panelFamilies(roleTargets);
       if (families.size < 2) {
         problems.push(
           `${key}: a panel needs at least two model families among its targets (inherit-parent does not count), got ${[...families].join(", ") || "none"}`,
         );
       }
     }
-  }
-  for (const role of roles.filter((r) => !seen.has(r.role))) {
-    for (const entry of [defaults[role.tier]].flat()) {
-      problems.push(...checkTarget(parseEntry(entry), catalog).map((p) => `${role.role} (no line, tier default): ${p}`));
+    if (!duplicateRole) {
+      resolved[canonical] = isList || isFallbackChain ? roleTargets : (roleTargets[0] ?? null);
     }
   }
-  return problems;
+  for (const role of roles.filter((r) => !seen.has(r.role))) {
+    const isList = Array.isArray(defaults[role.tier]);
+    const roleTargets = [];
+    for (const entryText of [defaults[role.tier]].flat()) {
+      const res = resolveEntry(parseEntry(entryText), catalog);
+      problems.push(...res.problems.map((p) => `${role.role} (no line, tier default): ${p}`));
+      if (!res.problems.length) roleTargets.push(res.target);
+    }
+    resolved[role.role] = isList ? roleTargets : (roleTargets[0] ?? null);
+  }
+  return { ok: problems.length === 0, roles: resolved, problems };
 }
 
-function checkTarget({ providerInstanceId, model, options }, catalog) {
-  if (!catalog) return [];
-  const at = `${providerInstanceId}/${model}`;
-  const provider = catalog.providers.find((p) => p.providerInstanceId === providerInstanceId);
-  if (!provider) return [`${at}: no provider instance "${providerInstanceId}" in this T3`];
-  if (!provider.canRunChildTask || provider.canRunCrossProviderChildTask === false) {
-    const why = (provider.constraints ?? []).join(" ");
-    return [`${at}: "${providerInstanceId}" cannot run child tasks${why ? ` (${why})` : ""}`];
-  }
-  const listed = provider.models.find((m) => m.id === model);
-  if (!listed) return [`${at}: "${providerInstanceId}" does not list model "${model}"`];
-  const known = listed.options ?? [];
-  const problems = [];
-  for (const [id, value] of Object.entries(options)) {
-    const option = known.find((o) => o.id === id);
-    const allowed = allowedValues(option);
-    if (!option) problems.push(`${at}: no option "${id}" (has ${known.map((o) => o.id).join(", ") || "none"})`);
-    else if (!allowed.includes(value)) problems.push(`${at}: ${id}=${value} is not one of ${allowed.join(", ")}`);
-  }
-  return problems;
+export function checkSheet(sheet, options) {
+  return resolveSheet(sheet, options).problems;
 }
 
 // orchestrator_capabilities lists an option's values as a plain array, with
@@ -190,19 +322,25 @@ function allowedValues(option) {
 
 const invoked = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : null;
 if (invoked === fileURLToPath(import.meta.url)) {
-  const [sheetPath, catalogPath] = process.argv.slice(2);
-  if (!sheetPath || !catalogPath) {
-    console.error("usage: t3-sheet.mjs <sheet.md> <catalog.json>");
+  const args = process.argv.slice(2);
+  const resolveMode = args[0] === "--resolve";
+  const [sheetPath, catalogPath] = resolveMode ? args.slice(1) : args;
+  if (!sheetPath || !catalogPath || args.length !== (resolveMode ? 3 : 2)) {
+    console.error("usage: t3-sheet.mjs [--resolve] <sheet.md> <catalog.json>");
     process.exit(2);
   }
   const { roles, tiers, retired } = JSON.parse(readFileSync(new URL("../../../models.json", import.meta.url), "utf8"));
-  const problems = checkSheet(parseSheet(readFileSync(sheetPath, "utf8")), {
+  const result = resolveSheet(parseSheet(readFileSync(sheetPath, "utf8")), {
     roles,
     defaults: tiers,
     catalog: JSON.parse(readFileSync(catalogPath, "utf8")),
     retired,
   });
-  for (const problem of problems) console.log(problem);
-  if (problems.length) process.exit(1);
-  console.log("ok: every role line parses and dispatches on this T3");
+  if (resolveMode) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    for (const problem of result.problems) console.log(problem);
+    if (result.ok) console.log("ok: every role line parses and dispatches on this T3");
+  }
+  if (!result.ok) process.exit(1);
 }
