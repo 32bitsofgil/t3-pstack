@@ -73,11 +73,15 @@ const SHEET =
   "`~/.claude` on Claude Code, `$CODEX_HOME` or `~/.codex` on Codex). An entry is `<providerInstanceId>/<modelOrAlias>` plus `<optionId>=<value>` pairs, and it " +
   "maps onto `delegate_task`'s `target`, with the provider instance as `providerInstanceId`, the resolved model ID as `model`, " +
   "and the pairs as `options`. It splits at its first `/`, so a model ID with its own `/`, such as OpenCode's " +
-  "`<provider>/<model>`, is written whole after it. Prefer exact IDs. Resolve family aliases (`opus`, `fable`, " +
-  "`sonnet`, `haiku`, their `claude-` forms, `gemini`, `gpt`, and `grok`) on that provider before checking " +
-  "health scopes, comparing families, or calling `delegate_task`. Use `orchestrator_capabilities` with `search` " +
-  "when `omittedModels` is nonzero. Keep the route prefix and choose the newest numeric version. Use catalog " +
-  "order for ties or unversioned matches. Single-role lines may list an ordered fallback chain separated by `|` " +
+  "`<provider>/<model>`, is written whole after it. Prefer exact IDs.\n\n" +
+  "Resolve aliases on the selected provider for each seat and fallback before checking health scopes, comparing " +
+  "families, or calling `delegate_task`. Use `orchestrator_capabilities` with `search` when `omittedModels` is nonzero. " +
+  "Family aliases are `opus`, `fable`, `sonnet`, `haiku`, their `claude-` forms, `gemini`, `gpt`, and `grok`. " +
+  "For `astra`, match only `gpt-<version>-astra` in the `gpt` family. For `neon`, match only `gemini-<version>-neon` " +
+  "in the `gemini` family. In both patterns, the entire last path segment must match and the version must be numeric. " +
+  "Keep the specified route prefix. Without one, prefer unprefixed IDs. Choose the highest matching version by numeric " +
+  "component, so `6.10` beats `6.9`. Use catalog order for ties or unversioned matches.\n\n" +
+  "Single-role lines may list an ordered fallback chain separated by `|` " +
   "(`primary | fallback1 | fallback2`), advancing to the next healthy target when a provider is listed in `Degraded providers` " +
   "or cannot run child tasks. Option IDs differ per provider, so take them from " +
   "`orchestrator_capabilities`. `inherit-parent` or `auto` omits `target`.";

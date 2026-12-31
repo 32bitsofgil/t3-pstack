@@ -11,7 +11,11 @@ Write the model sheet, `~/.config/t3-pstack/models.md` (`$XDG_CONFIG_HOME/t3-pst
 
 ### 1. Detect available models
 
-Call `orchestrator_capabilities`, or `acp-mcp-call orchestrator_capabilities '{}'` where the T3 tools are not exposed. Its provider instances and their models are the dependable source. A target is valid only when its provider instance can run a child task and lists the model. Note each provider's own option IDs and values, such as `effort` on Claude, `reasoningEffort` on Codex and Grok, and `thought_level` on Antigravity. Check family aliases (`opus`, `fable`, `sonnet`, `haiku`, their `claude-` forms, `gemini`, `gpt`, and `grok`) against the same provider. When `omittedModels` is nonzero, use `search` for each alias and add the matches to the catalog. Keep aliases in the sheet and show the concrete IDs they resolve to. The aliases `inherit-parent` and `auto` are always valid.
+Call `orchestrator_capabilities`, or `acp-mcp-call orchestrator_capabilities '{}'` where the T3 tools are not exposed. Its provider instances and their models are the dependable source. A target is valid only when its provider instance can run a child task and lists the model. Note each provider's own option IDs and values, such as `effort` on Claude, `reasoningEffort` on Codex and Grok, and `thought_level` on Antigravity.
+
+Check each alias against its provider. Family aliases include `opus`, `fable`, `sonnet`, `haiku`, their `claude-` forms, `gemini`, `gpt`, and `grok`. For `astra`, match only `gpt-<version>-astra` in the `gpt` family. For `neon`, match only `gemini-<version>-neon` in the `gemini` family. Match the entire last path segment and keep the specified route prefix. Both aliases require a numeric version. Choose the highest matching version component by component, so `6.10` beats `6.9`.
+
+When `omittedModels` is nonzero, use `search` for each alias and add the matches to the catalog. Keep aliases in the sheet and show the concrete IDs they resolve to. The aliases `inherit-parent` and `auto` are always valid.
 
 ### 2. Load current state
 
@@ -46,7 +50,7 @@ Every other value is the user's choice and stays, including every `inherit-paren
 
 ### 4. Validate
 
-Write the candidate to a temp file. Call `orchestrator_capabilities` again and save its result to a temp file as `{"providers": [...]}`, copying verbatim the entry of every provider instance the candidate or the defaults name. Its list is short, so add to each provider's `models` every model the candidate or the defaults name that it omits, as `search` with that model's ID returns it. Run `node <plugin root>/skills/setup-pstack/scripts/t3-sheet.mjs <candidate> <catalog.json>`, where `<plugin root>` is the directory that holds this plugin's `skills/`, and fix every line it prints. Add `--resolve` before `<candidate>` to inspect the concrete targets. Exact IDs take precedence. Aliases select the newest numeric version, with catalog order for ties or unversioned matches. Check the resolved targets only when `ok` is true. Every entry's reasoning option must be at `xhigh` or below. If `node` is missing, check each entry against the catalog by reading, and say so. A role with no line runs on its default, so add a line for any role whose default this machine cannot run.
+Write the candidate to a temp file. Call `orchestrator_capabilities` again and save its result to a temp file as `{"providers": [...]}`, copying verbatim the entry of every provider instance the candidate or the defaults name. Its list is short, so use `search` to add missing exact IDs and all matches for each alias to that provider's `models`. Run `node <plugin root>/skills/setup-pstack/scripts/t3-sheet.mjs <candidate> <catalog.json>`, where `<plugin root>` is the directory that holds this plugin's `skills/`, and fix every line it prints. Add `--resolve` before `<candidate>` to inspect the concrete targets. Exact IDs take precedence. Aliases select the newest numeric version, with catalog order for ties or unversioned matches. Check the resolved targets only when `ok` is true. Every entry's reasoning option must be at `xhigh` or below. If `node` is missing, check each entry against the catalog by reading, and say so. A role with no line runs on its default, so add a line for any role whose default this machine cannot run.
 
 ### 5. Write the sheet
 

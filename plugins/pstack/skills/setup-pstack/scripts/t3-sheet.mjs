@@ -22,6 +22,8 @@ const ALIAS_SPECS = {
   fable: { family: "claude-fable", match: /^claude-fable(?:-|$)/, versionPrefix: /^claude-fable-/ },
   sonnet: { family: "claude", match: /^claude-sonnet(?:-|$)/, versionPrefix: /^claude-sonnet-/ },
   haiku: { family: "claude", match: /^claude-haiku(?:-|$)/, versionPrefix: /^claude-haiku-/ },
+  astra: { family: "gpt", match: /^gpt-\d+(?:[.-]\d+)*-astra$/, versionPrefix: /^gpt-/ },
+  neon: { family: "gemini", match: /^gemini-\d+(?:[.-]\d+)*-neon$/, versionPrefix: /^gemini-/ },
   gemini: { family: "gemini", match: /^gemini(?:-|$)/, versionPrefix: /^gemini-/ },
   gpt: { family: "gpt", match: /^gpt(?:-|$)/, versionPrefix: /^gpt-/ },
   grok: { family: "grok", match: /^grok(?:-|$)/, versionPrefix: /^grok-/ },
