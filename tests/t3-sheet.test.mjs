@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadModels } from "../tools/generate.mjs";
-import { checkSheet, family, parseEntry, parseSheet } from "../plugins/pstack/skills/setup-pstack/scripts/t3-sheet.mjs";
+import { checkSheet, family, parseEntry, parseSheet, resolveSheet } from "../plugins/pstack/skills/setup-pstack/scripts/t3-sheet.mjs";
 import { t3Env } from "./session-hook-hosts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -232,6 +232,66 @@ describe("checkSheet against a catalog", () => {
     ]);
     expect(check("bug-fix: claudeAgent/sonnet")).toEqual([
       'bug-fix: claudeAgent/sonnet: "claudeAgent" lists no model matching alias "sonnet"',
+    ]);
+  });
+
+  test("astra and neon pick the highest matching version in each provider's catalog", () => {
+    const next = structuredClone(catalog);
+    next.providers.find((p) => p.providerInstanceId === "codex").models.push(
+      { id: "gpt-6.3-astra" },
+      { id: "gpt-6.10-astra", options: [{ id: "reasoningEffort", values: ["high"] }] },
+      { id: "gpt-6.9-astra" },
+      { id: "gpt-7-astra-preview" },
+      { id: "gpt-8-sol" },
+    );
+    next.providers.find((p) => p.providerInstanceId === "antigravity").models.push(
+      { id: "gemini-5.9-neon" },
+      { id: "gemini-5.10-neon", options: [{ id: "thought_level", values: ["medium"] }] },
+      { id: "gemini-6-orchestrator-neon" },
+      { id: "gemini-7-carbon" },
+      { id: "gpt-9-astra" },
+    );
+    const sheet = parseSheet([
+      "bug-fix: codex/astra reasoningEffort=high | antigravity/neon thought_level=medium | auto",
+      `${PANEL}: codex/gpt, antigravity/gemini`,
+    ].join("\n"));
+    const result = resolveSheet(sheet, { roles, defaults, catalog: next });
+    expect(result.problems).toEqual([]);
+    expect(result.roles["bug-fix"]).toEqual([
+      { providerInstanceId: "codex", model: "gpt-6.10-astra", options: { reasoningEffort: "high" } },
+      { providerInstanceId: "antigravity", model: "gemini-5.10-neon", options: { thought_level: "medium" } },
+      null,
+    ]);
+    expect(result.roles[PANEL].map((seat) => seat.model)).toEqual(["gpt-8-sol", "gemini-7-carbon"]);
+    expect(check("bug-fix: codex/astra reasoningEffort=low", next)).toEqual([
+      "bug-fix: codex/astra (resolved to gpt-6.10-astra): reasoningEffort=low is not one of high",
+    ]);
+  });
+
+  test("astra and neon keep their families, routes and concrete panel identities", () => {
+    expect(family("route/astra")).toBe("gpt");
+    expect(family("neon")).toBe("gemini");
+    const routed = structuredClone(catalog);
+    routed.providers.push({
+      providerInstanceId: "pool",
+      canRunChildTask: true,
+      models: [{ id: "a/gpt-7-astra" }, { id: "b/gpt-8-astra" }, { id: "a/gemini-5-neon" }],
+    });
+    expect(check(`${PANEL}: pool/a/astra, pool/a/gpt-7-astra, pool/a/neon`, routed)).toEqual([
+      `${PANEL}: lists the same target twice (resolved to pool/a/gpt-7-astra)`,
+    ]);
+  });
+
+  test("astra and neon reject other variants and unversioned names", () => {
+    const other = structuredClone(catalog);
+    other.providers.push({
+      providerInstanceId: "pool",
+      canRunChildTask: true,
+      models: ["gpt-7-sol", "gpt-astra", "gemini-5-carbon", "gemini-5-orchestrator-neon", "gemini-neon"].map((id) => ({ id })),
+    });
+    expect(check("bug-fix: pool/astra | pool/neon", other)).toEqual([
+      'bug-fix: pool/astra: "pool" lists no model matching alias "astra"',
+      'bug-fix: pool/neon: "pool" lists no model matching alias "neon"',
     ]);
   });
 
