@@ -73,7 +73,14 @@ const SHEET =
   "`~/.claude` on Claude Code, `$CODEX_HOME` or `~/.codex` on Codex). An entry is `<providerInstanceId>/<modelOrAlias>` plus `<optionId>=<value>` pairs, and it " +
   "maps onto `delegate_task`'s `target`, with the provider instance as `providerInstanceId`, the resolved model ID as `model`, " +
   "and the pairs as `options`. It splits at its first `/`, so a model ID with its own `/`, such as OpenCode's " +
-  "`<provider>/<model>`, is written whole after it. Prefer exact IDs.\n\n" +
+  "`<provider>/<model>`, is written whole after it. Preserve exact IDs when the sheet pins them.\n\n" +
+  "When `delegate_task` exposes `modelRole`, pass the configured role label and zero-based `modelRoleIndex`, omitting " +
+  "`target`. The server resolves the role entry. Use `modelOverrideReason` only for an intentionally authorized exact target. " +
+  "On older servers without `modelRole`, use the following compatibility procedure.\n\n" +
+  "For each sheet-driven dispatch, save the live capability result (including alias search matches) as JSON and run " +
+  "`node <plugin-root>/skills/setup-pstack/scripts/t3-sheet.mjs --dispatch <sheet.md> <catalog.json> <role> <zero-based-entry-index>`. " +
+  "Pass the emitted target to `delegate_task`. An empty object means omit target. If resolution fails, fix the catalog or " +
+  "select the next configured entry where the role permits fallback. Never substitute an example ID for a configured alias.\n\n" +
   "Resolve aliases on the selected provider for each seat and fallback before checking health scopes, comparing " +
   "families, or calling `delegate_task`. Use `orchestrator_capabilities` with `search` when `omittedModels` is nonzero. " +
   "Family aliases are `opus`, `fable`, `sonnet`, `haiku`, their `claude-` forms, `gemini`, `gpt`, and `grok`. " +

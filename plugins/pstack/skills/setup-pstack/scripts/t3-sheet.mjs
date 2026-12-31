@@ -84,12 +84,11 @@ function compareVersions(a, b) {
 
 function pickNewest(candidates, spec) {
   const versioned = candidates.map((model) => ({ model, version: extractVersion(model.id, spec) }));
-  if (versioned.some((c) => !c.version)) return candidates[0];
-  let best = versioned[0];
-  for (let i = 1; i < versioned.length; i++) {
-    if (compareVersions(versioned[i].version, best.version) > 0) best = versioned[i];
+  let best;
+  for (const candidate of versioned) {
+    if (candidate.version && (!best || compareVersions(candidate.version, best.version) > 0)) best = candidate;
   }
-  return best.model;
+  return best?.model ?? candidates[0];
 }
 
 // Throws on a malformed entry; returns null for an inherit alias.
@@ -322,27 +321,61 @@ function allowedValues(option) {
   return (option?.options ?? []).map((o) => o.id);
 }
 
+export function dispatchTarget(sheet, policy, catalog, roleName, index) {
+  const role = policy.roles.find((item) => item.role === roleName || item.alias === roleName);
+  if (!role) throw new Error(`Unknown dispatch role "${roleName}"`);
+  const lines = parseSheet(sheet).filter(({ key }) => key && (key === role.role || key === role.alias));
+  if (lines.length > 1) throw new Error(`Duplicate dispatch role "${role.role}"`);
+  const defaults = policy.tiers[role.tier];
+  const entries = lines.length
+    ? lines[0].value.split(Array.isArray(defaults) ? "," : "|")
+    : [defaults].flat();
+  if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+    throw new Error(`Choose a zero-based entry index for "${role.role}" (0–${entries.length - 1})`);
+  }
+  const entry = parseEntry(entries[index]);
+  const { target, problems } = resolveEntry(entry, catalog);
+  if (problems.length) throw new Error(problems.join("\n"));
+  return target ? { target } : {};
+}
+
 const invoked = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : null;
 if (invoked === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const resolveMode = args[0] === "--resolve";
-  const [sheetPath, catalogPath] = resolveMode ? args.slice(1) : args;
-  if (!sheetPath || !catalogPath || args.length !== (resolveMode ? 3 : 2)) {
-    console.error("usage: t3-sheet.mjs [--resolve] <sheet.md> <catalog.json>");
-    process.exit(2);
-  }
-  const { roles, tiers, retired } = JSON.parse(readFileSync(new URL("../../../models.json", import.meta.url), "utf8"));
-  const result = resolveSheet(parseSheet(readFileSync(sheetPath, "utf8")), {
-    roles,
-    defaults: tiers,
-    catalog: JSON.parse(readFileSync(catalogPath, "utf8")),
-    retired,
-  });
-  if (resolveMode) {
-    console.log(JSON.stringify(result, null, 2));
+  if (args[0] === "--dispatch") {
+    const [, sheetPath, catalogPath, role, index] = args;
+    try {
+      if (args.length !== 5 || !/^\d+$/.test(index)) {
+        throw new Error("usage: t3-sheet.mjs --dispatch <sheet.md> <catalog.json> <role> <index>");
+      }
+      const policy = JSON.parse(readFileSync(new URL("../../../models.json", import.meta.url), "utf8"));
+      const sheet = readFileSync(sheetPath, "utf8");
+      const catalog = JSON.parse(readFileSync(catalogPath, "utf8"));
+      console.log(JSON.stringify(dispatchTarget(sheet, policy, catalog, role, Number(index))));
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
   } else {
-    for (const problem of result.problems) console.log(problem);
-    if (result.ok) console.log("ok: every role line parses and dispatches on this T3");
+    const resolveMode = args[0] === "--resolve";
+    const [sheetPath, catalogPath] = resolveMode ? args.slice(1) : args;
+    if (!sheetPath || !catalogPath || args.length !== (resolveMode ? 3 : 2)) {
+      console.error("usage: t3-sheet.mjs [--resolve] <sheet.md> <catalog.json>");
+      process.exit(2);
+    }
+    const { roles, tiers, retired } = JSON.parse(readFileSync(new URL("../../../models.json", import.meta.url), "utf8"));
+    const result = resolveSheet(parseSheet(readFileSync(sheetPath, "utf8")), {
+      roles,
+      defaults: tiers,
+      catalog: JSON.parse(readFileSync(catalogPath, "utf8")),
+      retired,
+    });
+    if (resolveMode) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      for (const problem of result.problems) console.log(problem);
+      if (result.ok) console.log("ok: every role line parses and dispatches on this T3");
+    }
+    if (!result.ok) process.exit(1);
   }
-  if (!result.ok) process.exit(1);
 }

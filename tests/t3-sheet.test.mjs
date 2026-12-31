@@ -474,3 +474,32 @@ describe("the T3 session-start context", () => {
     }
   });
 });
+
+test("dispatch CLI resolves the configured Opus alias and preserves exact pins", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pstack-dispatch-"));
+  const sheet = join(dir, "models.md");
+  const catalogFile = join(dir, "catalog.json");
+  const provider = {
+    providerInstanceId: "claudeAgent",
+    canRunChildTask: true,
+    models: ["claude-opus-5-5", "claude-opus-latest", "claude-opus-5-6"].map((id) => ({
+      id,
+      options: [{ id: "effort", values: ["high"] }],
+    })),
+  };
+  writeFileSync(catalogFile, JSON.stringify({ providers: [provider] }));
+  for (const [configured, expected] of [
+    ["opus", "claude-opus-5-6"],
+    ["claude-opus-5-5", "claude-opus-5-5"],
+  ]) {
+    writeFileSync(sheet, `feature, refactoring: claudeAgent/${configured} effort=high\n`);
+    const result = spawnSync("node", [script, "--dispatch", sheet, catalogFile, "feature, refactoring", "0"], {
+      encoding: "utf8",
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      target: { providerInstanceId: "claudeAgent", model: expected, options: { effort: "high" } },
+    });
+  }
+});
